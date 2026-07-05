@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<title>Kalkulator IP PRO</title>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: Arial;
+  background:#f5f5f5;
+  padding:20px;
+}
+
+.box {
+  max-width:800px;
+  margin:auto;
+  background:#fff;
+  padding:20px;
+  border-radius:10px;
+}
+
+h2, h3 {
+  margin-top:10px;
+}
+
+input, button {
+  width:100%;
+  padding:10px;
+  margin-top:10px;
+  font-size:14px;
+  border-radius:4px;
+}
+
+input {
+  border:1px solid #ccc;
+}
+
+button {
+  background:#0073aa;
+  color:#fff;
+  border:none;
+  cursor:pointer;
+}
+
+button:hover {
+  background:#005f8d;
+}
+
+.result {
+  margin-top:20px;
+  line-height:1.8;
+}
+
+table {
+  width:100%;
+  border-collapse:collapse;
+  margin-top:10px;
+}
+
+td, th {
+  border:1px solid #ddd;
+  padding:8px;
+  text-align:left;
+}
+</style>
+
+</head>
+
+<body>
+
+<div class="box">
+
+<h2>Kalkulator IP PRO</h2>
+
+<input id="ipInput" placeholder="np. 192.168.1.10/24 lub 2001:db8::1/64">
+<button id="calcBtn">Oblicz</button>
+
+<hr>
+
+<h3>Dzielenie sieci</h3>
+
+<input id="subnetInput" placeholder="np. 192.168.1.0/24 lub 2001:db8::/64">
+<input id="partsInput" placeholder="Ile podsieci? np. 4">
+
+<button id="splitBtn">Podziel sieć</button>
+<button id="resetBtn">🔄 Odśwież</button>
+
+<div id="result" class="result"></div>
+<div id="subnetResult"></div>
+
+</div>
+
+<script>
+
+// ================= IPv4 =================
+function ipToLong(ip){
+  return ip.split('.').reduce((a,o)=>(a<<8)+parseInt(o),0)>>>0;
+}
+
+function longToIp(l){
+  return [(l>>>24)&255,(l>>>16)&255,(l>>>8)&255,l&255].join('.');
+}
+
+// ================= IPv6 =================
+function expandIPv6(ip){
+  let parts = ip.split("::");
+  let left = parts[0] ? parts[0].split(":").filter(Boolean) : [];
+  let right = parts[1] ? parts[1].split(":").filter(Boolean) : [];
+
+  let missing = 8 - (left.length + right.length);
+  let middle = Array(missing).fill("0");
+
+  return [...left, ...middle, ...right].map(x => x.padStart(4,"0"));
+}
+
+function ipv6ToBigInt(ip){
+  return BigInt("0x" + expandIPv6(ip).join(""));
+}
+
+function bigIntToIPv6(big){
+  let hex = big.toString(16).padStart(32,"0");
+  let out = [];
+
+  for(let i=0;i<32;i+=4){
+    out.push(hex.slice(i,i+4));
+  }
+
+  return out.join(":")
+    .replace(/(^|:)0{1,3}/g,"$1")
+    .replace(/:{2,}/,"::");
+}
+
+// ================= KLASY IP =================
+function getClass(ip){
+  let first = parseInt(ip.split('.')[0]);
+
+  if(first <= 127) return "A";
+  if(first <= 191) return "B";
+  if(first <= 223) return "C";
+  if(first <= 239) return "D (multicast)";
+  return "E (eksperymentalna)";
+}
+
+// ================= IPv4 =================
+function calcIPv4(ip,prefix){
+
+  let ipLong = ipToLong(ip);
+  let mask = (0xFFFFFFFF << (32-prefix)) >>> 0;
+
+  let network = ipLong & mask;
+  let broadcast = network | (~mask >>> 0);
+
+  let first = network + 1;
+  let last = broadcast - 1;
+
+  let hosts = prefix >= 31
+    ? (prefix === 32 ? 1 : 2)
+    : (last - first + 1);
+
+  let gateway = first;
+
+  return `
+  <b>IPv4</b><br>
+  Adres IP: ${ip}<br>
+  Klasa IP: ${getClass(ip)}<br><br>
+
+  Maska sieciowa: ${longToIp(mask)}<br>
+  Adres sieci: ${longToIp(network)}<br>
+  Adres rozgłoszeniowy: ${longToIp(broadcast)}<br><br>
+
+  Pierwszy host: ${longToIp(first)}<br>
+  Ostatni host: ${longToIp(last)}<br>
+  Liczba hostów: ${hosts}<br><br>
+
+  🚪 Brama (gateway): ${longToIp(gateway)}
+  `;
+}
+
+// ================= IPv6 =================
+function calcIPv6(ip,prefix){
+
+  let ipBig = ipv6ToBigInt(ip);
+  let size = BigInt(2) ** BigInt(128 - prefix);
+
+  let network = (ipBig / size) * size;
+  let last = network + size - BigInt(1);
+
+  let gateway = network + BigInt(1);
+
+  return `
+  <b>IPv6</b><br>
+  Adres IPv6: ${ip}<br>
+  Prefiks: /${prefix}<br><br>
+
+  Adres sieci: ${bigIntToIPv6(network)}<br>
+  Ostatni adres: ${bigIntToIPv6(last)}<br>
+  Liczba adresów: ~${size.toString()}<br><br>
+
+  🚪 Brama (gateway): ${bigIntToIPv6(gateway)}
+  `;
+}
+
+// ================= MAIN =================
+document.getElementById("calcBtn").addEventListener("click", function(){
+
+  let input = document.getElementById("ipInput").value.trim();
+  let out = document.getElementById("result");
+
+  if(!input.includes("/")){
+    out.innerHTML="❌ Podaj CIDR";
+    return;
+  }
+
+  let [ip,prefix]=input.split("/");
+  prefix=parseInt(prefix);
+
+  if(ip.includes(".")){
+    out.innerHTML = calcIPv4(ip,prefix);
+  } else {
+    try{
+      out.innerHTML = calcIPv6(ip,prefix);
+    }catch(e){
+      out.innerHTML="❌ IPv6 błąd";
+    }
+  }
+});
+
+// ================= SUBNET =================
+document.getElementById("splitBtn").addEventListener("click", function(){
+
+  let input = document.getElementById("subnetInput").value.trim();
+  let parts = parseInt(document.getElementById("partsInput").value);
+  let out = document.getElementById("subnetResult");
+
+  if(!input.includes("/") || !parts || parts < 2){
+    out.innerHTML="❌ Błędne dane";
+    return;
+  }
+
+  let [ip,prefix]=input.split("/");
+  prefix=parseInt(prefix);
+
+  if(ip.includes(".")){
+
+    let base = ipToLong(ip);
+    let total = Math.pow(2, 32 - prefix);
+    let size = total / parts;
+
+    let html = "<h3>Podsieci IPv4</h3><table><tr><th>Subnet</th><th>Zakres</th></tr>";
+
+    for(let i=0;i<parts;i++){
+
+      let net = base + (i * size);
+      let first = net + 1;
+      let last = net + size - 2;
+
+      html += `
+      <tr>
+        <td>${longToIp(net)}/${32 - Math.log2(size)}</td>
+        <td>${longToIp(first)} - ${longToIp(last)}</td>
+      </tr>`;
+    }
+
+    html += "</table>";
+    out.innerHTML = html;
+  }
+
+  else{
+
+    let base = ipv6ToBigInt(ip);
+    let total = BigInt(2) ** BigInt(128 - prefix);
+    let size = total / BigInt(parts);
+
+    let html = "<h3>Podsieci IPv6</h3><table><tr><th>Subnet</th><th>Start</th></tr>";
+
+    for(let i=0;i<parts;i++){
+
+      let net = base + (size * BigInt(i));
+
+      html += `
+      <tr>
+        <td>${bigIntToIPv6(net)}/${prefix}</td>
+        <td>${bigIntToIPv6(net)}</td>
+      </tr>`;
+    }
+
+    html += "</table>";
+    out.innerHTML = html;
+  }
+
+});
+
+// ================= RESET =================
+document.getElementById("resetBtn").addEventListener("click", function(){
+
+  document.getElementById("ipInput").value = "";
+  document.getElementById("subnetInput").value = "";
+  document.getElementById("partsInput").value = "";
+
+  document.getElementById("result").innerHTML = "";
+  document.getElementById("subnetResult").innerHTML = "";
+
+});
+</script>
+
+</body>
+</html>
